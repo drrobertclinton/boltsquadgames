@@ -16,8 +16,11 @@ fs.writeFileSync(path.join(www,'vendor','fonts.css'),css);
 // BOLT_SRC lets a store build use a saved copy of the game (for example the last released one).
 let html=fs.readFileSync(process.env.BOLT_SRC?path.resolve(process.env.BOLT_SRC):path.join(root,'index.html'),'utf8');
 const swap=(from,to)=>{if(!html.includes(from))throw new Error('index.html no longer contains '+from);html=html.replace(from,()=>to)};
-swap(/href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"/.exec(html)?.[0]||'fonts.googleapis.com','href="vendor/fonts.css"');
-swap('src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"','src="vendor/peerjs.min.js"');
+// The web page now self-hosts the same fonts at vendor/fonts.css, so only fall back to the swap for an older saved copy (BOLT_SRC).
+if(!html.includes('href="vendor/fonts.css"'))swap(/href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"/.exec(html)?.[0]||'fonts.googleapis.com','href="vendor/fonts.css"');
+// PeerJS is loaded on first online play; the app ships it locally. (Older saved copies load it with a script tag.)
+if(html.includes("const PEER_SRC='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'"))swap("const PEER_SRC='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'","const PEER_SRC='vendor/peerjs.min.js'");
+else swap('src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"','src="vendor/peerjs.min.js"');
 html=html.replace('href="/icon.png"','href="icon.png"');
 // Store builds: pictures are free in 1.0, so drop the "at launch" web price notes (paid extras must go through the stores' own purchases).
 swap(`<p class="note" style="font-size:12px">Free while we're testing. At launch: $0.99 per picture.</p>`,'');

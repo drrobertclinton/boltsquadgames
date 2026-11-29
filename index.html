@@ -23,7 +23,8 @@
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}*,*::before,*::after{box-sizing:border-box}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
 </head>
 <body>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=Chakra+Petch:wght@400;600;700&display=swap">
+<link rel="preload" href="vendor/fonts/bungee-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="vendor/fonts.css">
 <style>
 /* Layout: one full-screen game stage; menus and mini-games float over it as deep-sea console panels */
 :root{
@@ -628,7 +629,6 @@ html,body{touch-action:manipulation}button,canvas{touch-action:manipulation}
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 /* ================= helpers ================= */
 const $=s=>document.querySelector(s);
@@ -938,10 +938,14 @@ function sendHost(m){if(NET.hostConn&&NET.hostConn.open){try{NET.hostConn.send(m
 function act(type,d={}){if(NET.mode==='guest')sendHost(Object.assign({t:type},d));else hostAction(G.me,type,d)}
 function netErr(err){const t=err&&err.type;if(t==='browser-incompatible')return 'This browser cannot play online. Try Chrome.';if(t==='network'||t==='server-error'||t==='socket-error')return 'Could not reach the game server. Check your internet and try again.';return 'Something went wrong connecting. Try again.'}
 function leaveNet(){try{if(NET.peer)NET.peer.destroy()}catch(e){}Object.assign(NET,{mode:'off',peer:null,code:null,lobby:[],hostConn:null,inGame:false,list:[]})}
-function onlineOK(){if(typeof Peer==='undefined'||!window.RTCPeerConnection){onlineError('Playing with friends works on boltsquadgames.com. Open the game there to start a squad.');return false}return true}
+const PEER_SRC='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';let peerLoading=false;
+function loadPeer(done,fail){if(typeof Peer!=='undefined'){done();return}if(peerLoading)return;peerLoading=true;
+  const sc=document.createElement('script');sc.src=PEER_SRC;sc.onload=()=>{peerLoading=false;done()};sc.onerror=()=>{peerLoading=false;sc.remove();fail()};document.head.appendChild(sc)}
+function onlineOK(retry){if(window.RTCPeerConnection&&typeof Peer==='undefined'&&retry){showLobby('Getting ready...');loadPeer(retry,()=>{onlineError('Playing with friends works on boltsquadgames.com. Open the game there to start a squad.')});return false}
+  if(typeof Peer==='undefined'||!window.RTCPeerConnection){onlineError('Playing with friends works on boltsquadgames.com. Open the game there to start a squad.');return false}return true}
 
 function hostSquad(){
-  if(!onlineOK())return;
+  if(!onlineOK(()=>hostSquad()))return;
   leaveNet();NET.mode='host';NET.code=genCode();
   showLobby('Starting your squad...');
   let p;try{p=new Peer(PEER_PREFIX+NET.code)}catch(e){onlineError(netErr(e));return}
@@ -990,7 +994,7 @@ function sendLobby(){
   if(!NET.inGame)renderLobby();
 }
 function joinSquad(code){
-  if(!onlineOK())return;
+  if(!onlineOK(()=>joinSquad(code)))return;
   code=String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   if(code.length<5){onlineError('Squad codes are 5 letters and numbers.');return}
   leaveNet();NET.mode='guest';NET.code=code;
@@ -2012,11 +2016,14 @@ let miniT=0;
 function miniMapTick(){const m=$('#miniMap');if(!G||$('#hud').hidden){return}m.hidden=G.state==='meeting'||MINI_OFF;if(m.hidden)return;const n=performance.now();if(n-miniT<120)return;miniT=n;drawMap(m,true)}
 $('#miniMap').onclick=()=>{if($('#mapUI').hidden)toggleMap()};
 let MINI_OFF=false;
+// BUILD must match version.json. Bump both together with: node tools/bump-build.js
 const BUILD='1794670574';
 async function checkUpdate(){
   if(!/(^|\.)boltsquadgames\.com$/.test(location.hostname)||G||NET.mode!=='off')return;
-  try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const tx=await r.text();const m=tx.match(/const BUILD='(\d+)'/);
-    if(m&&m[1]!==BUILD&&!G&&NET.mode==='off'){toast('Getting the newest version...',2);setTimeout(()=>location.reload(),900)}}catch(e){}
+  try{const r=await tfetch('/version.json?v='+Date.now(),{cache:'no-store'},5000);if(!r.ok)return;const j=await r.json();const b=String(j&&j.build||'');
+    if(/^\d+$/.test(b)&&b!==BUILD&&!G&&NET.mode==='off'){let seen='';try{seen=sessionStorage.getItem('bsBuildTried')||''}catch(e){}
+      if(seen===b)return;try{sessionStorage.setItem('bsBuildTried',b)}catch(e){}
+      toast('Getting the newest version...',2);setTimeout(()=>location.reload(),900)}}catch(e){}
 }
 setInterval(checkUpdate,90000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
 ['gesturestart','gesturechange'].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
@@ -2500,7 +2507,7 @@ $('#ideaSend').onclick=async()=>{
   $('#ideaSend').disabled=true;$('#ideaStatus').textContent='Sending...';
   const id=Date.now().toString(36)+Math.random().toString(36).slice(2,8);
   const body={writes:[{update:{name:'projects/bolt-squad/databases/(default)/documents/ideas/'+id,fields:{text:{stringValue:text.slice(0,600)},from:{stringValue:cleanName(save.name).slice(0,15)},v:{stringValue:'beta-1'}}},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}],currentDocument:{exists:false}}]};
-  try{const res=await fetch('https://firestore.googleapis.com/v1/projects/bolt-squad/databases/(default)/documents:commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  try{const res=await tfetch('https://firestore.googleapis.com/v1/projects/bolt-squad/databases/(default)/documents:commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!res.ok)throw new Error(res.status);ideaLast=Date.now();ideaDrop(text);notify(ideaKind==='new'?'Bolt Squad: new game idea':'Bolt Squad: new idea',`New idea from ${cleanName(save.name)}:\n\n${text}\n\nAll ideas: https://boltsquadgames.com/review.html`,IDEA_CC);$('#ideaText').value='';$('#ideaCount').textContent='0/600';$('#ideaStatus').textContent='Sent! Thanks for the idea.';setTimeout(()=>{if(!$('#idea').hidden)closeIdea()},1400)}
   catch(e){$('#ideaStatus').textContent='Could not send. Check your internet and try again.'}
   $('#ideaSend').disabled=false;
@@ -2508,6 +2515,10 @@ $('#ideaSend').onclick=async()=>{
 $('#ideaClose').onclick=closeIdea;
 $('#openIdea').onclick=openIdea;$('#endIdea').onclick=openIdea;
 $('#openIdea').hidden=!BETA_IDEAS;$('#endIdea').hidden=!BETA_IDEAS;
+// fetch with a timeout (8s default) so slow or dead networks never leave a request hanging; offline fails fast.
+function tfetch(url,opt,ms){if(typeof navigator!=='undefined'&&navigator.onLine===false)return Promise.reject(new Error('offline'));
+  if(typeof AbortController==='undefined')return fetch(url,opt);const c=new AbortController(),t=setTimeout(()=>c.abort(),ms||8000);
+  return fetch(url,Object.assign({},opt,{signal:c.signal})).then(r=>{clearTimeout(t);return r},e=>{clearTimeout(t);throw e})}
 const FS='https://firestore.googleapis.com/v1/projects/bolt-squad/databases/(default)/documents';
 if(!save.pid){save.pid=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>(b%36).toString(36)).join('');persist()}
 function lbKeys(){
@@ -2524,7 +2535,7 @@ async function lbFlush(){
   const wait=31000-(Date.now()-(save.lbLast||0));if(wait>0){clearTimeout(lbTimer);lbTimer=setTimeout(lbFlush,wait+200);return}
   lbBusy=true;const n=Math.min(150,save.lbQueue),k=lbKeys(),name=cleanName(save.name).slice(0,15)||'Robot';
   const writes=Object.values(k).map(coll=>({update:{name:`projects/bolt-squad/databases/(default)/documents/${coll}/${save.pid}`,fields:{name:{stringValue:name}}},updateMask:{fieldPaths:['name']},updateTransforms:[{fieldPath:'coins',increment:{integerValue:String(n)}},{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}));
-  let ok=false;try{const r=await fetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes})});ok=r.ok}catch(e){}
+  let ok=false;try{const r=await tfetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes})});ok=r.ok}catch(e){}
   lbBusy=false;save.lbLast=Date.now();
   if(ok){save.lbQueue=Math.max(0,save.lbQueue-n);save.lbSent=(save.lbSent||0)+n}
   persist();if(!$('#lb').hidden)renderLb();
@@ -2534,12 +2545,12 @@ if(save.lbPending){save.lbQueue=(save.lbQueue||0)+save.lbPending;save.lbPending=
 // one-time carry-over: coins earned before the leaderboard existed (or that never got sent)
 async function lbCarry(){
   if(save.lbCarry2||!/(^|\.)boltsquadgames\.com$/.test(location.hostname))return;
-  try{const r=await fetch(FS+'/lb_all/'+save.pid);let board=0;if(r.ok){const j=await r.json();board=+(j.fields?.coins?.integerValue||0)}else if(r.status!==404)return;
+  try{const r=await tfetch(FS+'/lb_all/'+save.pid);let board=0;if(r.ok){const j=await r.json();board=+(j.fields?.coins?.integerValue||0)}else if(r.status!==404)return;
     const carry=Math.max(0,Math.round((save.coins||0)-40-board-(save.lbQueue||0)));save.lbCarry2=true;if(carry>0)save.lbQueue=(save.lbQueue||0)+carry;persist();lbFlush()}catch(e){}
 }
 async function lbHeal(){
   if(!/(^|\.)boltsquadgames\.com$/.test(location.hostname))return;
-  try{const r=await fetch(FS+'/lb_all/'+save.pid);if(r.status!==404)return;
+  try{const r=await tfetch(FS+'/lb_all/'+save.pid);if(r.status!==404)return;
     const earned=Math.max(save.lbSent||0,Math.round((save.coins||0)-40),save.lbQueue||0);if(earned>0){save.lbSent=0;save.lbQueue=earned;save.lbLast=0;persist();lbFlush()}}catch(e){}
 }
 setTimeout(()=>{lbCarry();lbFlush();setTimeout(lbHeal,2500)},1500);
@@ -2554,7 +2565,7 @@ async function renderLb(quiet){
   if(!quiet&&!renderLb.healed){renderLb.healed=1;lbHeal()}
   const box=$('#lbList');if(!quiet)box.innerHTML='<li><span class="empty">Loading...</span></li>';
   $('#lbTabs').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.p===lbPeriod));
-  try{const r=await fetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({structuredQuery:{from:[{collectionId:lbKeys()[lbPeriod]}],orderBy:[{field:{fieldPath:'coins'},direction:'DESCENDING'}],limit:100}})});
+  try{const r=await tfetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({structuredQuery:{from:[{collectionId:lbKeys()[lbPeriod]}],orderBy:[{field:{fieldPath:'coins'},direction:'DESCENDING'}],limit:100}})});
     if(!r.ok)throw 0;const rows=(await r.json()).filter(x=>x.document&&!lbHidden(x.document)).map(x=>({id:x.document.name.split('/').pop(),name:x.document.fields.name?.stringValue||'Robot',coins:+(x.document.fields.coins?.integerValue||0)}));
     const mine=rows.find(p=>p.id===save.pid),q=save.lbQueue||0;$('#lbMe').innerHTML=q>0?`<span class="pendtag">Adding ${q} coins</span> Your last game is on its way to the board.`:mine?`You're <b>#${rows.indexOf(mine)+1}</b> with ${mine.coins.toLocaleString()} coins.`:(lbPeriod==='day'?'Finish a game to get on today\'s board.':'Finish a game to get on this board.');
     box.innerHTML=rows.length?rows.map((p,i)=>`<li class="${p.id===save.pid?'me':''}"><span class="rk">${i+1}</span><span>${esc(p.name)}${p.id===save.pid?' (you)':''}</span><span class="cn2">${p.coins.toLocaleString()}</span></li>`).join(''):'<li><span class="empty">No coins yet. Play a game to get on the board!</span></li>';
@@ -2572,7 +2583,7 @@ async function cloudPush(){
   if(!cloudReady||cloudBusy||!/(^|\.)boltsquadgames\.com$/.test(location.hostname))return;cloudBusy=true;
   try{const cur=await cloudGet(save.saveCode);if(cur&&cur.mergedTo&&cur.mergedTo!==save.saveCode){const m=await cloudGet(cur.mergedTo);if(m&&!m.missing&&!m.mergedTo){cloudBusy=false;adoptSave(m,cur.mergedTo,'This save was combined into another one. Switching over.');return}}}catch(e){cloudBusy=false;return}
   const data=JSON.stringify(save);
-  try{const r=await fetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`projects/bolt-squad/databases/(default)/documents/saves/${save.saveCode}`,fields:{data:{stringValue:data}}},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})});
+  try{const r=await tfetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`projects/bolt-squad/databases/(default)/documents/saves/${save.saveCode}`,fields:{data:{stringValue:data}}},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})});
     if(r.ok){save.cloudAt=Date.now();try{localStorage.setItem(SAVE_KEY,JSON.stringify(save))}catch(e){}}}catch(e){}
   cloudBusy=false;renderCloud();
 }
@@ -2581,7 +2592,7 @@ $('#copySave').onclick=()=>{const c=fmtCode(save.saveCode);try{navigator.clipboa
 $('#restoreBtn').onclick=()=>{$('#restoreBox').hidden=!$('#restoreBox').hidden};
 $('#restoreGo').onclick=async()=>{
   const code=$('#restoreIn').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length!==10){toast('A save code has 10 letters and numbers.');return}
-  try{const r=await fetch(FS+'/saves/'+code);if(!r.ok){toast(r.status===404?'No save found with that code. Check it and try again.':'Could not load. Check your internet.');return}
+  try{const r=await tfetch(FS+'/saves/'+code);if(!r.ok){toast(r.status===404?'No save found with that code. Check it and try again.':'Could not load. Check your internet.');return}
     const j=await r.json(),d=JSON.parse(j.fields.data.stringValue);if(!d||typeof d!=='object')throw 0;
     Object.keys(save).forEach(k=>delete save[k]);Object.assign(save,d,{saveCode:code});try{localStorage.setItem(SAVE_KEY,JSON.stringify(save))}catch(e){}
     toast('Save loaded! Welcome back, '+cleanName(save.name)+'.',3);setTimeout(()=>location.reload(),1200)}catch(e){toast('That save could not be loaded.')}
@@ -2591,8 +2602,8 @@ const _persist0=persist;const saveSig=()=>[save.coins,save.points,(save.owned||[
 persist=function(){fixHat();const g=saveSig();if(g!==save.sig){save.sig=g;save.savedAt=Date.now()}_persist0();cloudSave(false)};
 let cloudReady=false;
 const onSite=()=>/(^|\.)boltsquadgames\.com$/.test(location.hostname);
-async function cloudGet(code){const r=await fetch(FS+'/saves/'+code);if(r.status===404)return{missing:true};if(!r.ok)throw 0;const j=await r.json();return JSON.parse(j.fields.data.stringValue)}
-async function cloudPut(code,obj){const r=await fetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`projects/bolt-squad/databases/(default)/documents/saves/${code}`,fields:{data:{stringValue:JSON.stringify(obj)}}},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})});if(!r.ok)throw 0}
+async function cloudGet(code){const r=await tfetch(FS+'/saves/'+code);if(r.status===404)return{missing:true};if(!r.ok)throw 0;const j=await r.json();return JSON.parse(j.fields.data.stringValue)}
+async function cloudPut(code,obj){const r=await tfetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`projects/bolt-squad/databases/(default)/documents/saves/${code}`,fields:{data:{stringValue:JSON.stringify(obj)}}},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})});if(!r.ok)throw 0}
 function adoptSave(d,code,msg){Object.keys(save).forEach(k=>delete save[k]);Object.assign(save,d,{saveCode:code,cloudAt:Date.now()});save.sig=saveSig();try{localStorage.setItem(SAVE_KEY,JSON.stringify(save))}catch(e){}toast(msg,3);setTimeout(()=>location.reload(),1400)}
 async function cloudPull(){
   if(!onSite()){cloudReady=true;return}
@@ -2745,26 +2756,26 @@ async function ideaDrop(text){if(!/(^|\.)boltsquadgames\.com$/.test(location.hos
 const IDEA_CC='drrobertclinton@gmail.com';
 function notify(subject,text,cc){
   if(!/(^|\.)boltsquadgames\.com$/.test(location.hostname))return;
-  try{fetch('https://formsubmit.co/ajax/'+NOTIFY_TO,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({_subject:subject,message:text,_template:'box',_captcha:'false',...(cc?{_cc:cc}:{})})}).catch(()=>{})}catch(e){}
+  try{tfetch('https://formsubmit.co/ajax/'+NOTIFY_TO,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({_subject:subject,message:text,_template:'box',_captcha:'false',...(cc?{_cc:cc}:{})})}).catch(()=>{})}catch(e){}
 }
 // Phone alert to Robert through the free ntfy app (subscribe to this topic). Tapping it opens the one-picture approve page.
 const PUSH_TOPIC='boltsquad-approve-414c4d47b4';
 function pushRobert(title,msg,click){
   if(!/(^|\.)boltsquadgames\.com$/.test(location.hostname))return;
-  try{fetch('https://ntfy.sh/',{method:'POST',body:JSON.stringify({topic:PUSH_TOPIC,title,message:msg,click,priority:4,tags:['robot']})}).catch(()=>{})}catch(e){}
+  try{tfetch('https://ntfy.sh/',{method:'POST',body:JSON.stringify({topic:PUSH_TOPIC,title,message:msg,click,priority:4,tags:['robot']})}).catch(()=>{})}catch(e){}
 }
 const FACES={};
 function facePhoto(e){
   if(!e||!e.fp)return null;if(String(e.fp).split('.')[0]===save.pid||String(e.fp).startsWith(save.pid+'-'))return myPhoto();
   let f=FACES[e.fp];const now=performance.now();
   if(!f||(f.state==='none'&&now-f.t>60000)){f=FACES[e.fp]={state:'loading',img:null,t:now};
-    fetch(FS+'/faces/'+String(e.fp).split('.')[0]).then(r=>r.ok?r.json():null).then(j=>{const fl=j&&j.fields;if(!fl||fl.status?.stringValue!=='approved'||+(fl.reports?.integerValue||0)>0||!fl.img?.stringValue){f.state='none';f.t=performance.now();return}
+    tfetch(FS+'/faces/'+String(e.fp).split('.')[0]).then(r=>r.ok?r.json():null).then(j=>{const fl=j&&j.fields;if(!fl||fl.status?.stringValue!=='approved'||+(fl.reports?.integerValue||0)>0||!fl.img?.stringValue){f.state='none';f.t=performance.now();return}
       const im=new Image(),fxc=String(e.fp).split('.')[1];im.onload=()=>{f.img=fxc?fxCanvas(im,fxc):im;f.state='ok'};im.onerror=()=>{f.state='none'};im.src=fl.img.stringValue}).catch(()=>{f.state='none';f.t=performance.now()})}
   return f.state==='ok'?f.img:null;
 }
 async function reportFace(e){
   if(!e||!e.fp)return;const f=FACES[e.fp];if(f){f.state='hidden';f.img=null}
-  try{await fetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{transform:{document:`projects/bolt-squad/databases/(default)/documents/faces/${String(e.fp).split('.')[0]}`,fieldTransforms:[{fieldPath:'reports',increment:{integerValue:'1'}}]}}]})})}catch(err){}
+  try{await tfetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{transform:{document:`projects/bolt-squad/databases/(default)/documents/faces/${String(e.fp).split('.')[0]}`,fieldTransforms:[{fieldPath:'reports',increment:{integerValue:'1'}}]}}]})})}catch(err){}
   toast('Thanks for telling us. That picture is hidden until a grown-up checks it.',3);notify('Bolt Squad: a picture was reported',`Someone reported ${e.name}'s photo face. It is hidden until you check it.\n\nReview it here: https://boltsquadgames.com/review.html`);pushRobert('A picture was reported',`Someone reported ${e.name}'s photo face. It is hidden until you check it.`,'https://boltsquadgames.com/review.html?face='+String(e.fp).split('.')[0]);
 }
 document.addEventListener('click',ev=>{const r=ev.target.closest&&ev.target.closest('.repflag');if(!r||!G)return;ev.preventDefault();ev.stopPropagation();reportFace(G.ents[+r.dataset.r]);renderVotes(G.voteResult||null)},true);
@@ -2773,14 +2784,14 @@ async function refreshPub(){
   $('#photoPend').hidden=true;
   if(!save.facePub){st.textContent='A grown-up checks every picture before other players can see it. Free while testing. At launch: $2.99 each, or packs of 5 for $9.99 and 10 for $14.99.';btn.hidden=false;btn.textContent='Send for approval';return}
   btn.hidden=true;{const p=curPhoto();if(p&&p.st==='approved'){st.textContent='Approved! Everyone in your games can see this picture. Tap Edit picture to try new filters; it stays approved.';return}}st.innerHTML='<span class="pendtag">Pending approval</span> A grown-up will check your picture soon. Only you can see it until then.';$('#photoPend').hidden=false;
-  try{const r=await fetch(FS+'/faceStatus/'+curDoc());if(!r.ok)return;const fl=(await r.json()).fields||{};if(String(fl.ver?.integerValue||'')!==String(save.faceVer))return;
+  try{const r=await tfetch(FS+'/faceStatus/'+curDoc());if(!r.ok)return;const fl=(await r.json()).fields||{};if(String(fl.ver?.integerValue||'')!==String(save.faceVer))return;
     const s=fl.status?.stringValue;if(s==='approved'){$('#photoPend').hidden=true;st.innerHTML='<span class="apptag">Approved</span> Everyone in your games can see your photo face.'}
     else if(s==='denied'){$('#photoPend').hidden=true;save.facePub=false;{const p=curPhoto();if(p)p.pub=false}persist();st.textContent='That picture was not approved. Try a different one.';btn.hidden=false;btn.textContent='Send a new picture'}}catch(e){}
 }
 $('#pubSend').onclick=async()=>{
   if(!save.photo)return;const ver=Date.now();$('#pubSend').disabled=true;$('#pubStatus').textContent='Sending...';
   const fields={img:{stringValue:save.photo},name:{stringValue:cleanName(save.name).slice(0,15)},status:{stringValue:'pending'},reports:{integerValue:'0'},ver:{integerValue:String(ver)}};
-  try{const r=await fetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`projects/bolt-squad/databases/(default)/documents/faces/${curDoc()}`,fields},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})});
+  try{const r=await tfetch(FS+':commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes:[{update:{name:`projects/bolt-squad/databases/(default)/documents/faces/${curDoc()}`,fields},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}]})},20000);
     if(!r.ok)throw 0;save.facePub=true;save.faceVer=ver;{const p=curPhoto();if(p){p.pub=true;p.ver=ver}}persist();sendAvatar();refreshPub();notify('Bolt Squad: new picture to approve',`${cleanName(save.name)} sent a photo face for approval.\n\nApprove or deny it here: https://boltsquadgames.com/review.html?face=${curDoc()}`);pushRobert('New picture to approve',`${cleanName(save.name)} sent a photo face. Tap to approve or deny.`,'https://boltsquadgames.com/review.html?face='+curDoc())}
   catch(e){$('#pubStatus').textContent='Could not send. Wait a minute and try again.'}
   $('#pubSend').disabled=false;
@@ -2856,7 +2867,7 @@ function renderBank(){
   const box=$('#photoBank');if(!box)return;
   box.innerHTML=save.photos.map((p,i)=>`<button data-i="${i}" class="${i===save.photoSel?'on':''}" aria-label="Photo ${i+1}"><img alt="" src="${p.img}">${p.fx?'<span class="fxdot">✨</span>':''}<span class="bt ${p.st==='approved'?'ok':p.pub?'wait':''}">${p.st==='approved'?'Approved':p.pub?'Pending':'Only you'}</span></button>`).join('');
   box.querySelectorAll('button').forEach(b=>b.onclick=()=>{save.photoSel=+b.dataset.i;save.photoOn=true;syncCur();renderShop();sendAvatar()});
-  save.photos.forEach((p,i)=>{if(!p.pub||p.st==='approved'||BANKCHK.has(p.id+p.ver))return;BANKCHK.add(p.id+p.ver);const doc=p.base||(p.id?save.pid+'-'+p.id:save.pid);fetch(FS+'/faceStatus/'+doc).then(r=>r.ok?r.json():null).then(j=>{const fl=j&&j.fields;if(fl&&String(fl.ver?.integerValue||'')===String(p.ver)){p.st=fl.status?.stringValue;if(p.st==='denied')p.pub=false;persist();renderBank()}}).catch(()=>{})});
+  save.photos.forEach((p,i)=>{if(!p.pub||p.st==='approved'||BANKCHK.has(p.id+p.ver))return;BANKCHK.add(p.id+p.ver);const doc=p.base||(p.id?save.pid+'-'+p.id:save.pid);tfetch(FS+'/faceStatus/'+doc).then(r=>r.ok?r.json():null).then(j=>{const fl=j&&j.fields;if(fl&&String(fl.ver?.integerValue||'')===String(p.ver)){p.st=fl.status?.stringValue;if(p.st==='denied')p.pub=false;persist();renderBank()}}).catch(()=>{})});
 }
 $('#photoEdit').onclick=()=>{const p=curPhoto();if(!p)return;
   const root=p.base?save.photos.find(q=>q.id===p.rootId&&!q.base):(p.pub&&p.st==='approved'?p:null);
